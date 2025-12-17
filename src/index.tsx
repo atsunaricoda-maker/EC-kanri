@@ -10,12 +10,14 @@ import clientRoutes from './routes/clients'
 import projectRoutes from './routes/projects'
 import productRoutes from './routes/products'
 import wmsRoutes from './routes/wms'
+import importRoutes from './routes/import'
+import invoiceRoutes from './routes/invoices'
 
 // Middleware
 import { authMiddleware, getSession } from './middleware/auth'
 
 // HTML Templates
-import { renderLoginPage, renderDashboardLayout, renderDashboardPage } from './pages'
+import { renderLoginPage, renderDashboardLayout, renderDashboardPage, renderImportPage, renderInvoicesPage, renderInvoiceDetailPage } from './pages'
 
 const app = new Hono<{ Bindings: Bindings; Variables: { user: AuthUser } }>()
 
@@ -55,6 +57,8 @@ app.route('/api/clients', clientRoutes)
 app.route('/api/projects', projectRoutes)
 app.route('/api/products', productRoutes)
 app.route('/api/wms', wmsRoutes)
+app.route('/api/import', importRoutes)
+app.route('/api/invoices', invoiceRoutes)
 
 // ダッシュボードAPI
 app.get('/api/dashboard/stats', async (c) => {
@@ -480,6 +484,25 @@ app.get('/wms', (c) => {
       loadWmsList();
     </script>
   `))
+})
+
+// CSVインポート
+app.get('/import', (c) => {
+  const user = c.get('user')
+  return c.html(renderDashboardLayout(user, 'import', renderImportPage()))
+})
+
+// 請求書一覧
+app.get('/invoices', (c) => {
+  const user = c.get('user')
+  return c.html(renderDashboardLayout(user, 'invoices', renderInvoicesPage()))
+})
+
+// 請求書詳細
+app.get('/invoices/:id', (c) => {
+  const user = c.get('user')
+  const id = c.req.param('id')
+  return c.html(renderDashboardLayout(user, 'invoices', renderInvoiceDetailPage(id)))
 })
 
 // 404
