@@ -1384,6 +1384,9 @@ export function renderDashboardLayout(user: AuthUser, activePage: string, conten
           
           if (actionsDiv) {
             actionsDiv.innerHTML = \`
+              <button onclick="generatePDF()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg">
+                <i class="fas fa-file-pdf mr-1"></i>PDF出力
+              </button>
               <button onclick="printInvoice()" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg">
                 <i class="fas fa-print mr-1"></i>印刷
               </button>
@@ -1494,6 +1497,155 @@ export function renderDashboardLayout(user: AuthUser, activePage: string, conten
         
         function printInvoice() {
           window.print();
+        }
+        
+        // PDF生成
+        async function generatePDF() {
+          if (!currentInvoice) return;
+          
+          showToast('PDF生成中...', 'info');
+          
+          // jsPDFライブラリの動的ロード
+          if (!window.jspdf) {
+            const script = document.createElement('script');
+            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+            document.head.appendChild(script);
+            await new Promise(resolve => script.onload = resolve);
+          }
+          
+          const { jsPDF } = window.jspdf;
+          const doc = new jsPDF('p', 'mm', 'a4');
+          
+          // 日本語フォント対応（Noto Sans JP）
+          doc.addFont('https://fonts.gstatic.com/s/notosansjp/v52/-F62fjtqLzI2JPCgQBnw7HFowwII.ttf', 'NotoSansJP', 'normal');
+          
+          // 基本設定
+          const pageWidth = 210;
+          const pageHeight = 297;
+          const margin = 20;
+          let y = margin;
+          
+          // ヘッダー: 請求書タイトル
+          doc.setFontSize(24);
+          doc.setTextColor(51, 51, 51);
+          doc.text('INVOICE', pageWidth / 2, y, { align: 'center' });
+          doc.setFontSize(12);
+          y += 8;
+          doc.text('請 求 書', pageWidth / 2, y, { align: 'center' });
+          y += 15;
+          
+          // 請求書番号・日付
+          doc.setFontSize(10);
+          doc.text(\`請求書番号: \${currentInvoice.invoice_number}\`, pageWidth - margin, y, { align: 'right' });
+          y += 6;
+          doc.text(\`発行日: \${currentInvoice.issue_date}\`, pageWidth - margin, y, { align: 'right' });
+          if (currentInvoice.due_date) {
+            y += 6;
+            doc.text(\`お支払期限: \${currentInvoice.due_date}\`, pageWidth - margin, y, { align: 'right' });
+          }
+          y += 10;
+          
+          // 宛先
+          doc.setFontSize(14);
+          doc.text(\`\${currentInvoice.client_name} 御中\`, margin, y);
+          y += 7;
+          doc.setFontSize(10);
+          doc.text(\`案件: \${currentInvoice.project_name}\`, margin, y);
+          y += 5;
+          doc.text(\`請求期間: \${currentInvoice.billing_period_start} ～ \${currentInvoice.billing_period_end}\`, margin, y);
+          y += 15;
+          
+          // 合計金額ボックス
+          doc.setFillColor(240, 240, 240);
+          doc.rect(margin, y, pageWidth - margin * 2, 15, 'F');
+          doc.setFontSize(12);
+          doc.text('ご請求金額', margin + 5, y + 10);
+          doc.setFontSize(18);
+          doc.text(\`¥ \${(currentInvoice.total_amount || 0).toLocaleString()}\`, pageWidth - margin - 5, y + 10, { align: 'right' });
+          y += 25;
+          
+          // 明細テーブルヘッダー
+          const tableTop = y;
+          const colWidths = [50, 20, 35, 35, 30];
+          const colX = [margin, margin + 50, margin + 70, margin + 105, margin + 140];
+          
+          doc.setFillColor(66, 133, 244);
+          doc.rect(margin, y, pageWidth - margin * 2, 8, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFontSize(9);
+          doc.text('項目', colX[0] + 2, y + 5.5);
+          doc.text('数量', colX[1] + 2, y + 5.5);
+          doc.text('単価', colX[2] + 2, y + 5.5);
+          doc.text('金額', colX[3] + 2, y + 5.5);
+          doc.text('備考', colX[4] + 2, y + 5.5);
+          y += 8;
+          
+          // 明細行
+          doc.setTextColor(51, 51, 51);
+          doc.setFontSize(8);
+          
+          if (currentInvoice.items && currentInvoice.items.length > 0) {
+            currentInvoice.items.forEach((item, index) => {
+              if (y > pageHeight - 50) {
+                doc.addPage();
+                y = margin;
+              }
+              
+              const bgColor = index % 2 === 0 ? 255 : 248;
+              doc.setFillColor(bgColor, bgColor, bgColor);
+              doc.rect(margin, y, pageWidth - margin * 2, 7, 'F');
+              
+              const itemName = item.item_name.length > 20 ? item.item_name.substring(0, 20) + '...' : item.item_name;
+              doc.text(\`[\${item.item_category}] \${itemName}\`, colX[0] + 2, y + 5);
+              doc.text(\`\${item.quantity} \${item.unit}\`, colX[1] + 2, y + 5);
+              doc.text(\`\${(item.unit_price || 0).toLocaleString()}\`, colX[2] + 2, y + 5);
+              doc.text(\`\${(item.amount || 0).toLocaleString()}\`, colX[3] + 2, y + 5);
+              doc.text(item.is_irregular ? '追加' : '', colX[4] + 2, y + 5);
+              
+              y += 7;
+            });
+          }
+          
+          // 小計・税・合計
+          y += 5;
+          doc.setDrawColor(200, 200, 200);
+          doc.line(margin + 100, y, pageWidth - margin, y);
+          y += 7;
+          
+          doc.setFontSize(10);
+          doc.text('小計:', margin + 105, y);
+          doc.text(\`¥ \${(currentInvoice.subtotal || 0).toLocaleString()}\`, pageWidth - margin - 5, y, { align: 'right' });
+          y += 7;
+          
+          doc.text(\`消費税 (\${(currentInvoice.tax_rate * 100).toFixed(0)}%):\`, margin + 105, y);
+          doc.text(\`¥ \${(currentInvoice.tax_amount || 0).toLocaleString()}\`, pageWidth - margin - 5, y, { align: 'right' });
+          y += 7;
+          
+          doc.setFontSize(12);
+          doc.setFillColor(240, 240, 240);
+          doc.rect(margin + 100, y - 3, pageWidth - margin - 100, 10, 'F');
+          doc.text('合計:', margin + 105, y + 4);
+          doc.text(\`¥ \${(currentInvoice.total_amount || 0).toLocaleString()}\`, pageWidth - margin - 5, y + 4, { align: 'right' });
+          
+          // 備考
+          if (currentInvoice.notes) {
+            y += 20;
+            doc.setFontSize(9);
+            doc.text('備考:', margin, y);
+            y += 5;
+            doc.setFontSize(8);
+            const notes = doc.splitTextToSize(currentInvoice.notes, pageWidth - margin * 2);
+            doc.text(notes, margin, y);
+          }
+          
+          // フッター
+          doc.setFontSize(8);
+          doc.setTextColor(150, 150, 150);
+          doc.text('Generated by BizHub', pageWidth / 2, pageHeight - 10, { align: 'center' });
+          
+          // PDF保存
+          doc.save(\`invoice_\${currentInvoice.invoice_number}.pdf\`);
+          showToast('PDFをダウンロードしました');
         }
         
         // ========================================
@@ -2016,6 +2168,363 @@ export function renderInvoiceDetailPage(id: string): string {
     <script>
       const invoiceId = '${id}';
       loadInvoiceDetail(invoiceId);
+    </script>
+  `
+}
+
+// 売上報告ページ
+export function renderSalesPage(): string {
+  return `
+    <div>
+      <div class="flex justify-between items-center mb-6">
+        <h1 class="text-2xl font-bold text-gray-800">売上報告</h1>
+        <div class="flex gap-2">
+          <button onclick="openEcSiteModal()" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg flex items-center">
+            <i class="fas fa-store mr-2"></i>ECサイト管理
+          </button>
+          <button onclick="openSalesImportModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center">
+            <i class="fas fa-upload mr-2"></i>売上インポート
+          </button>
+        </div>
+      </div>
+      
+      <!-- フィルター -->
+      <div class="bg-white rounded-lg shadow p-4 mb-6">
+        <div class="flex flex-wrap gap-4 items-end">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">案件</label>
+            <select id="sales-project-filter" onchange="loadSalesData()" class="px-3 py-2 border rounded-lg">
+              <option value="">すべて</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">ECサイト</label>
+            <select id="sales-ec-filter" onchange="loadSalesData()" class="px-3 py-2 border rounded-lg">
+              <option value="">すべて</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">期間</label>
+            <div class="flex items-center gap-2">
+              <input type="date" id="sales-date-from" onchange="loadSalesData()" class="px-3 py-2 border rounded-lg">
+              <span>〜</span>
+              <input type="date" id="sales-date-to" onchange="loadSalesData()" class="px-3 py-2 border rounded-lg">
+            </div>
+          </div>
+          <button onclick="setSalesDateRange('today')" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">今日</button>
+          <button onclick="setSalesDateRange('week')" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">直近7日</button>
+          <button onclick="setSalesDateRange('month')" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">今月</button>
+          <button onclick="setSalesDateRange('all')" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm">全期間</button>
+        </div>
+      </div>
+      
+      <!-- サマリーカード -->
+      <div id="sales-summary" class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      </div>
+      
+      <!-- タブ切替 -->
+      <div class="bg-white rounded-lg shadow">
+        <div class="border-b">
+          <div class="flex">
+            <button onclick="switchSalesTab('summary')" id="tab-summary" class="px-6 py-3 font-medium border-b-2 border-blue-600 text-blue-600">
+              <i class="fas fa-chart-pie mr-2"></i>サマリー
+            </button>
+            <button onclick="switchSalesTab('daily')" id="tab-daily" class="px-6 py-3 font-medium text-gray-500 hover:text-gray-700">
+              <i class="fas fa-calendar-day mr-2"></i>日別詳細
+            </button>
+            <button onclick="switchSalesTab('detail')" id="tab-detail" class="px-6 py-3 font-medium text-gray-500 hover:text-gray-700">
+              <i class="fas fa-list mr-2"></i>明細
+            </button>
+          </div>
+        </div>
+        
+        <!-- サマリータブ -->
+        <div id="content-summary" class="p-6">
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <h3 class="font-bold mb-4"><i class="fas fa-store text-blue-600 mr-2"></i>ECサイト別売上</h3>
+              <div id="ec-site-sales" class="space-y-2"><p class="text-gray-500">読み込み中...</p></div>
+            </div>
+            <div>
+              <h3 class="font-bold mb-4"><i class="fas fa-folder text-green-600 mr-2"></i>案件別売上</h3>
+              <div id="project-sales" class="space-y-2"><p class="text-gray-500">読み込み中...</p></div>
+            </div>
+          </div>
+        </div>
+        
+        <!-- 日別詳細タブ -->
+        <div id="content-daily" class="p-6 hidden">
+          <div id="daily-sales-table" class="overflow-x-auto"><p class="text-gray-500">読み込み中...</p></div>
+        </div>
+        
+        <!-- 明細タブ -->
+        <div id="content-detail" class="p-6 hidden">
+          <div id="sales-detail-table" class="overflow-x-auto"><p class="text-gray-500">読み込み中...</p></div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- ECサイト管理モーダル -->
+    <div id="ec-site-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl mx-4 max-h-[80vh] overflow-hidden flex flex-col">
+        <div class="flex justify-between items-center p-4 border-b">
+          <h2 class="text-lg font-bold">ECサイト管理</h2>
+          <button onclick="closeEcSiteModal()" class="text-gray-500 hover:text-gray-700"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto flex-1">
+          <div class="mb-4">
+            <h3 class="font-medium mb-2">新規ECサイト登録</h3>
+            <form id="ec-site-form" onsubmit="saveEcSite(event)" class="flex gap-2">
+              <input type="text" id="ec-site-code" placeholder="コード" required class="px-3 py-2 border rounded-lg w-24">
+              <input type="text" id="ec-site-name" placeholder="ECサイト名" required class="px-3 py-2 border rounded-lg flex-1">
+              <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"><i class="fas fa-plus"></i></button>
+            </form>
+          </div>
+          <div id="ec-sites-list"><p class="text-gray-500">読み込み中...</p></div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- 売上インポートモーダル -->
+    <div id="sales-import-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div class="bg-white rounded-lg shadow-xl w-full max-w-lg mx-4">
+        <div class="flex justify-between items-center p-4 border-b">
+          <h2 class="text-lg font-bold">売上データインポート</h2>
+          <button onclick="closeSalesImportModal()" class="text-gray-500 hover:text-gray-700"><i class="fas fa-times"></i></button>
+        </div>
+        <form id="sales-import-form" onsubmit="handleSalesImport(event)" class="p-4 space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">ECサイト<span class="text-red-500">*</span></label>
+            <select id="import-ec-site" required class="w-full px-3 py-2 border rounded-lg"><option value="">選択してください</option></select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">案件<span class="text-red-500">*</span></label>
+            <select id="import-sales-project" required class="w-full px-3 py-2 border rounded-lg"><option value="">選択してください</option></select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">CSVファイル<span class="text-red-500">*</span></label>
+            <input type="file" id="import-sales-file" accept=".csv" required class="w-full px-3 py-2 border rounded-lg">
+            <p class="text-xs text-gray-500 mt-1">必須列: 受注番号 | 任意列: 受注日, 商品コード, 商品名, 数量, 単価, 合計, 送料, 手数料, ステータス</p>
+          </div>
+          <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
+            <p class="text-sm text-yellow-800"><i class="fas fa-info-circle mr-1"></i>過去4日分のデータは自動的にキャンセル状態が更新されます</p>
+          </div>
+          <div class="flex justify-end gap-2 pt-4">
+            <button type="button" onclick="closeSalesImportModal()" class="px-4 py-2 text-gray-600 hover:text-gray-800">キャンセル</button>
+            <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"><i class="fas fa-upload mr-1"></i>インポート</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    
+    <script>
+      let salesCurrentTab = 'summary';
+      initSalesPage();
+      
+      async function initSalesPage() {
+        await loadEcSitesForFilter();
+        await loadProjectsForSalesFilter();
+        setSalesDateRange('month');
+      }
+      
+      function setSalesDateRange(range) {
+        const today = new Date();
+        let from, to;
+        switch(range) {
+          case 'today': from = to = today.toISOString().split('T')[0]; break;
+          case 'week': from = new Date(today - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]; to = today.toISOString().split('T')[0]; break;
+          case 'month': from = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0]; to = today.toISOString().split('T')[0]; break;
+          case 'all': from = ''; to = ''; break;
+        }
+        document.getElementById('sales-date-from').value = from;
+        document.getElementById('sales-date-to').value = to;
+        loadSalesData();
+      }
+      
+      async function loadEcSitesForFilter() {
+        try {
+          const res = await axios.get('/api/sales/ec-sites');
+          if (res.data.success) {
+            const ecSites = res.data.data;
+            const filterSelect = document.getElementById('sales-ec-filter');
+            const importSelect = document.getElementById('import-ec-site');
+            if (filterSelect) filterSelect.innerHTML = '<option value="">すべて</option>' + ecSites.map(e => \`<option value="\${e.id}">\${e.name}</option>\`).join('');
+            if (importSelect) importSelect.innerHTML = '<option value="">選択してください</option>' + ecSites.map(e => \`<option value="\${e.id}">\${e.name}</option>\`).join('');
+          }
+        } catch (error) { console.error('Failed to load EC sites'); }
+      }
+      
+      async function loadProjectsForSalesFilter() {
+        try {
+          const res = await axios.get('/api/projects');
+          if (res.data.success) {
+            const projects = res.data.data;
+            const filterSelect = document.getElementById('sales-project-filter');
+            const importSelect = document.getElementById('import-sales-project');
+            if (filterSelect) filterSelect.innerHTML = '<option value="">すべて</option>' + projects.map(p => \`<option value="\${p.id}">\${p.name}</option>\`).join('');
+            if (importSelect) importSelect.innerHTML = '<option value="">選択してください</option>' + projects.map(p => \`<option value="\${p.id}">\${p.name}</option>\`).join('');
+          }
+        } catch (error) { console.error('Failed to load projects'); }
+      }
+      
+      async function loadSalesData() {
+        const projectId = document.getElementById('sales-project-filter')?.value || '';
+        const dateFrom = document.getElementById('sales-date-from')?.value || '';
+        const dateTo = document.getElementById('sales-date-to')?.value || '';
+        let url = '/api/sales/summary?';
+        if (projectId) url += \`project_id=\${projectId}&\`;
+        if (dateFrom) url += \`date_from=\${dateFrom}&\`;
+        if (dateTo) url += \`date_to=\${dateTo}&\`;
+        try {
+          const res = await axios.get(url);
+          if (res.data.success) renderSalesSummary(res.data.data);
+        } catch (error) { console.error('Failed to load sales data'); }
+        if (salesCurrentTab === 'daily') loadDailySales();
+        if (salesCurrentTab === 'detail') loadSalesDetail();
+      }
+      
+      function renderSalesSummary(data) {
+        const summaryDiv = document.getElementById('sales-summary');
+        const ecSiteDiv = document.getElementById('ec-site-sales');
+        const projectDiv = document.getElementById('project-sales');
+        if (summaryDiv && data.total) {
+          const t = data.total;
+          summaryDiv.innerHTML = \`
+            <div class="bg-white rounded-lg shadow p-4"><div class="flex items-center"><div class="p-3 bg-blue-100 rounded-full"><i class="fas fa-shopping-cart text-blue-600"></i></div><div class="ml-4"><p class="text-sm text-gray-500">総受注数</p><p class="text-2xl font-bold">\${(t.total_orders || 0).toLocaleString()}</p></div></div></div>
+            <div class="bg-white rounded-lg shadow p-4"><div class="flex items-center"><div class="p-3 bg-green-100 rounded-full"><i class="fas fa-yen-sign text-green-600"></i></div><div class="ml-4"><p class="text-sm text-gray-500">総売上</p><p class="text-2xl font-bold">\${(t.total_sales || 0).toLocaleString()}円</p></div></div></div>
+            <div class="bg-white rounded-lg shadow p-4"><div class="flex items-center"><div class="p-3 bg-yellow-100 rounded-full"><i class="fas fa-box text-yellow-600"></i></div><div class="ml-4"><p class="text-sm text-gray-500">総数量</p><p class="text-2xl font-bold">\${(t.total_quantity || 0).toLocaleString()}</p></div></div></div>
+            <div class="bg-white rounded-lg shadow p-4"><div class="flex items-center"><div class="p-3 bg-red-100 rounded-full"><i class="fas fa-times-circle text-red-600"></i></div><div class="ml-4"><p class="text-sm text-gray-500">キャンセル</p><p class="text-2xl font-bold">\${(t.cancelled_count || 0).toLocaleString()}</p></div></div></div>
+          \`;
+        }
+        if (ecSiteDiv && data.byEcSite) {
+          if (data.byEcSite.length === 0) { ecSiteDiv.innerHTML = '<p class="text-gray-500 text-sm">データがありません</p>'; }
+          else {
+            const maxSales = Math.max(...data.byEcSite.map(e => e.sales || 0));
+            ecSiteDiv.innerHTML = data.byEcSite.map(e => \`<div class="p-3 bg-gray-50 rounded-lg"><div class="flex justify-between mb-1"><span class="font-medium">\${e.ec_site_name}</span><span class="font-bold">\${(e.sales || 0).toLocaleString()}円</span></div><div class="text-sm text-gray-500 mb-2">\${e.order_count || 0}件</div><div class="w-full bg-gray-200 rounded-full h-2"><div class="bg-blue-600 h-2 rounded-full" style="width: \${maxSales ? (e.sales / maxSales * 100) : 0}%"></div></div></div>\`).join('');
+          }
+        }
+        if (projectDiv && data.byProject) {
+          if (data.byProject.length === 0) { projectDiv.innerHTML = '<p class="text-gray-500 text-sm">データがありません</p>'; }
+          else {
+            const maxSales = Math.max(...data.byProject.map(p => p.sales || 0));
+            projectDiv.innerHTML = data.byProject.map(p => \`<div class="p-3 bg-gray-50 rounded-lg"><div class="flex justify-between mb-1"><span class="font-medium">\${p.project_name}</span><span class="font-bold">\${(p.sales || 0).toLocaleString()}円</span></div><div class="text-sm text-gray-500 mb-2">\${p.order_count || 0}件</div><div class="w-full bg-gray-200 rounded-full h-2"><div class="bg-green-600 h-2 rounded-full" style="width: \${maxSales ? (p.sales / maxSales * 100) : 0}%"></div></div></div>\`).join('');
+          }
+        }
+      }
+      
+      function switchSalesTab(tab) {
+        salesCurrentTab = tab;
+        ['summary', 'daily', 'detail'].forEach(t => {
+          const tabBtn = document.getElementById(\`tab-\${t}\`);
+          const content = document.getElementById(\`content-\${t}\`);
+          if (t === tab) { tabBtn?.classList.add('border-b-2', 'border-blue-600', 'text-blue-600'); tabBtn?.classList.remove('text-gray-500'); content?.classList.remove('hidden'); }
+          else { tabBtn?.classList.remove('border-b-2', 'border-blue-600', 'text-blue-600'); tabBtn?.classList.add('text-gray-500'); content?.classList.add('hidden'); }
+        });
+        if (tab === 'daily') loadDailySales();
+        if (tab === 'detail') loadSalesDetail();
+      }
+      
+      async function loadDailySales() {
+        const projectId = document.getElementById('sales-project-filter')?.value || '';
+        const dateFrom = document.getElementById('sales-date-from')?.value || '';
+        const dateTo = document.getElementById('sales-date-to')?.value || '';
+        let url = '/api/sales/summary?';
+        if (projectId) url += \`project_id=\${projectId}&\`;
+        if (dateFrom) url += \`date_from=\${dateFrom}&\`;
+        if (dateTo) url += \`date_to=\${dateTo}&\`;
+        try {
+          const res = await axios.get(url);
+          if (res.data.success && res.data.data.daily) {
+            const daily = res.data.data.daily;
+            const container = document.getElementById('daily-sales-table');
+            if (!container) return;
+            if (daily.length === 0) { container.innerHTML = '<p class="text-gray-500">データがありません</p>'; return; }
+            container.innerHTML = \`<table class="w-full text-sm"><thead class="bg-gray-50"><tr><th class="px-4 py-3 text-left">日付</th><th class="px-4 py-3 text-right">受注数</th><th class="px-4 py-3 text-right">数量</th><th class="px-4 py-3 text-right">売上</th><th class="px-4 py-3 text-right">キャンセル</th></tr></thead><tbody class="divide-y">\${daily.map(d => \`<tr class="hover:bg-gray-50"><td class="px-4 py-3">\${d.order_date}</td><td class="px-4 py-3 text-right">\${d.order_count?.toLocaleString() || 0}</td><td class="px-4 py-3 text-right">\${d.quantity?.toLocaleString() || 0}</td><td class="px-4 py-3 text-right font-medium">\${d.sales?.toLocaleString() || 0}円</td><td class="px-4 py-3 text-right \${d.cancelled > 0 ? 'text-red-600' : ''}">\${d.cancelled || 0}</td></tr>\`).join('')}</tbody></table>\`;
+          }
+        } catch (error) { console.error('Failed to load daily sales'); }
+      }
+      
+      async function loadSalesDetail() {
+        const projectId = document.getElementById('sales-project-filter')?.value || '';
+        const ecSiteId = document.getElementById('sales-ec-filter')?.value || '';
+        const dateFrom = document.getElementById('sales-date-from')?.value || '';
+        const dateTo = document.getElementById('sales-date-to')?.value || '';
+        let url = '/api/sales/data?limit=100&';
+        if (projectId) url += \`project_id=\${projectId}&\`;
+        if (ecSiteId) url += \`ec_site_id=\${ecSiteId}&\`;
+        if (dateFrom) url += \`date_from=\${dateFrom}&\`;
+        if (dateTo) url += \`date_to=\${dateTo}&\`;
+        try {
+          const res = await axios.get(url);
+          if (res.data.success) {
+            const data = res.data.data;
+            const pagination = res.data.pagination;
+            const container = document.getElementById('sales-detail-table');
+            if (!container) return;
+            if (data.length === 0) { container.innerHTML = '<p class="text-gray-500">データがありません</p>'; return; }
+            const statusLabels = { confirmed: { text: '確定', class: 'bg-green-100 text-green-800' }, cancelled: { text: 'キャンセル', class: 'bg-red-100 text-red-800' }, pending: { text: '保留', class: 'bg-yellow-100 text-yellow-800' }};
+            container.innerHTML = \`<table class="w-full text-sm"><thead class="bg-gray-50"><tr><th class="px-3 py-3 text-left">受注日</th><th class="px-3 py-3 text-left">受注番号</th><th class="px-3 py-3 text-left hidden md:table-cell">ECサイト</th><th class="px-3 py-3 text-left hidden lg:table-cell">商品</th><th class="px-3 py-3 text-right">数量</th><th class="px-3 py-3 text-right">金額</th><th class="px-3 py-3 text-center">ステータス</th></tr></thead><tbody class="divide-y">\${data.map(d => { const status = statusLabels[d.order_status] || statusLabels.confirmed; return \`<tr class="hover:bg-gray-50 \${d.order_status === 'cancelled' ? 'bg-red-50' : ''}"><td class="px-3 py-3">\${d.order_date}</td><td class="px-3 py-3 font-mono text-xs">\${d.order_number}</td><td class="px-3 py-3 hidden md:table-cell">\${d.ec_site_name || '-'}</td><td class="px-3 py-3 hidden lg:table-cell">\${d.product_name || '-'}</td><td class="px-3 py-3 text-right">\${d.quantity || 0}</td><td class="px-3 py-3 text-right">\${d.total_price?.toLocaleString() || 0}円</td><td class="px-3 py-3 text-center"><span class="px-2 py-1 text-xs rounded-full \${status.class}">\${status.text}</span></td></tr>\`;}).join('')}</tbody></table><p class="text-sm text-gray-500 mt-2">全\${pagination.total}件中 \${data.length}件表示</p>\`;
+          }
+        } catch (error) { console.error('Failed to load sales detail'); }
+      }
+      
+      function openEcSiteModal() { document.getElementById('ec-site-modal').classList.remove('hidden'); loadEcSitesList(); }
+      function closeEcSiteModal() { document.getElementById('ec-site-modal').classList.add('hidden'); }
+      
+      async function loadEcSitesList() {
+        const container = document.getElementById('ec-sites-list');
+        if (!container) return;
+        try {
+          const res = await axios.get('/api/sales/ec-sites');
+          if (res.data.success) {
+            const sites = res.data.data;
+            if (sites.length === 0) { container.innerHTML = '<p class="text-gray-500">ECサイトがありません</p>'; return; }
+            container.innerHTML = \`<table class="w-full text-sm"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-left">コード</th><th class="px-3 py-2 text-left">名前</th><th class="px-3 py-2 text-right">操作</th></tr></thead><tbody class="divide-y">\${sites.map(s => \`<tr class="hover:bg-gray-50"><td class="px-3 py-2 font-mono">\${s.code}</td><td class="px-3 py-2">\${s.name}</td><td class="px-3 py-2 text-right"><button onclick="deleteEcSite(\${s.id})" class="text-red-600 hover:text-red-800"><i class="fas fa-trash"></i></button></td></tr>\`).join('')}</tbody></table>\`;
+          }
+        } catch (error) { container.innerHTML = '<p class="text-red-500">読み込みに失敗しました</p>'; }
+      }
+      
+      async function saveEcSite(e) {
+        e.preventDefault();
+        const data = { code: document.getElementById('ec-site-code').value, name: document.getElementById('ec-site-name').value };
+        try { await axios.post('/api/sales/ec-sites', data); showToast('ECサイトを登録しました'); document.getElementById('ec-site-form').reset(); loadEcSitesList(); loadEcSitesForFilter(); }
+        catch (error) { showToast(error.response?.data?.error || '登録に失敗しました', 'error'); }
+      }
+      
+      async function deleteEcSite(id) {
+        if (!confirm('このECサイトを削除しますか？')) return;
+        try { await axios.delete(\`/api/sales/ec-sites/\${id}\`); showToast('ECサイトを削除しました'); loadEcSitesList(); loadEcSitesForFilter(); }
+        catch (error) { showToast(error.response?.data?.error || '削除に失敗しました', 'error'); }
+      }
+      
+      function openSalesImportModal() { document.getElementById('sales-import-modal').classList.remove('hidden'); }
+      function closeSalesImportModal() { document.getElementById('sales-import-modal').classList.add('hidden'); }
+      
+      async function handleSalesImport(e) {
+        e.preventDefault();
+        const ecSiteId = document.getElementById('import-ec-site').value;
+        const projectId = document.getElementById('import-sales-project').value;
+        const fileInput = document.getElementById('import-sales-file');
+        const file = fileInput?.files?.[0];
+        if (!ecSiteId || !projectId || !file) { showToast('すべての項目を入力してください', 'error'); return; }
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('ec_site_id', ecSiteId);
+        formData.append('project_id', projectId);
+        try {
+          const res = await axios.post('/api/sales/import', formData);
+          if (res.data.success) {
+            const { imported, updated, skipped } = res.data.data;
+            let message = \`\${imported}件インポート\`;
+            if (updated > 0) message += \`, \${updated}件更新\`;
+            if (skipped > 0) message += \` (\${skipped}件スキップ)\`;
+            showToast(message);
+            closeSalesImportModal();
+            document.getElementById('sales-import-form').reset();
+            loadSalesData();
+          }
+        } catch (error) { showToast(error.response?.data?.error || 'インポートに失敗しました', 'error'); }
+      }
     </script>
   `
 }
